@@ -112,6 +112,7 @@ static u8 mode, cave, best_cave, paused;
 static u16 mode_tk, rnd;
 static u8 pad, prev, press;
 static u16 frames_drawn;     /* the sim reads this to check the frame rate */
+static u8 fps, fps_n, fps_vb;
 static u8 char_tile[64];
 
 /* the cave */
@@ -142,7 +143,7 @@ static u16 boss_hp, boss_hpmax;
 static u8 spn, spn_last;
 
 /* laser canvas */
-static u8 lcell[18 * 20];
+static u8 lcell[18 * 32];     /* by plane-1 map offset: row * 32 + column */
 static u16 lused[LZ_POOL];   /* tile budget: ends at BIG_BUF + 2 * BIG_POOL, well under 512 */
 static u8 nlused;
 
@@ -226,45 +227,69 @@ static u8 tile_at(s16 tx, s16 ty) {
     u16 i;
     u8 t;
     if (tx < 0 || tx >= LV_W || ty < 0 || ty >= LV_H) return T_ROCK;
-    i = (u16)((u16)tx * LV_H + (u16)ty);
+    i = (u16)(((u16)tx << 5) | (u16)ty);           /* LV_H is 32 */
     t = lmap[i];
     if (t == T_CRACK && (broken[i >> 3] & (u8)(1U << (i & 7U)))) return T_EMPTY;
     return t;
 }
 static u8 solid(s16 x, s16 y) {
-    COST(150);
-    if (x < 0 || y < 0) return 1;
-    return (u8)(tile_at((s16)((u16)x >> 3), (s16)((u16)y >> 3)) != T_EMPTY);
+    u16 i;
+    u8 t;
+    COST(90);
+    if (x < 0 || y < 0 || x >= WORLD_W || y >= WORLD_H) return 1;
+    i = (u16)((((u16)x >> 3) << 5) | ((u16)y >> 3));
+    t = lmap[i];
+    if (t == T_EMPTY) return 0;
+    if (t == T_CRACK && (broken[i >> 3] & (u8)(1U << (i & 7U)))) return 0;
+    return 1;
+}
+/* rock anywhere on a vertical line x, y0..y1, or a horizontal line y, x0..x1 (every 8 px) */
+static u8 col_hit(s16 x, s16 y0, s16 y1) {
+    s16 y;
+    for (y = y0; ; y = (s16)(y + 8)) {
+        if (y > y1) y = y1;
+        if (solid(x, y)) return 1;
+        if (y == y1) return 0;
+    }
+}
+static u8 row_hit(s16 y, s16 x0, s16 x1) {
+    s16 x;
+    for (x = x0; ; x = (s16)(x + 8)) {
+        if (x > x1) x = x1;
+        if (solid(x, y)) return 1;
+        if (x == x1) return 0;
+    }
 }
 /* is the box (hip-relative) clear at hip (x, y)? */
 static u8 box_free(s16 x, s16 y, s16 x0, s16 y0, s16 x1, s16 y1) {
-    s16 px, py;
+    s16 py;
     for (py = (s16)(y + y0); ; py = (s16)(py + 8)) {
         if (py > y + y1) py = (s16)(y + y1);
-        for (px = (s16)(x + x0); ; px = (s16)(px + 8)) {
-            if (px > x + x1) px = (s16)(x + x1);
-            if (solid(px, py)) return 0;
-            if (px == x + x1) break;
-        }
+        if (row_hit(py, (s16)(x + x0), (s16)(x + x1))) return 0;
         if (py == y + y1) break;
     }
     return 1;
 }
-static u16 map_entry(s16 tx, s16 ty) {
-    u8 t;
-    t = tile_at(tx, ty);
-    if (t == T_ROCK) return (u16)(BG_BASE + BG_ROCK);
-    if (t == T_SEAM) return (u16)((BG_BASE + BG_SEAM) | (1U << 9));
-    if (t == T_CRACK) return (u16)((BG_BASE + BG_CRACK) | (2U << 9));
-    return 0;
-}
 static void load_column(s16 tx) {
     u16 *m;
     s16 ty;
+    const u8 *src;
+    u16 i;
+    u8 t;
     if (tx < 0 || tx >= LV_W) return;
     m = MAP2 + ((u16)tx & 31U);
-    COST(32 * 200);
-    for (ty = 0; ty < LV_H; ty++) { *m = map_entry(tx, ty); m += 32; }
+    i = (u16)((u16)tx << 5);
+    src = lmap + i;
+    COST(32 * 60);
+    for (ty = 0; ty < LV_H; ty++, i++) {
+        t = src[ty];
+        if (t == T_EMPTY) *m = 0;
+        else if (t == T_ROCK) *m = (u16)(BG_BASE + BG_ROCK);
+        else if (t == T_SEAM) *m = (u16)((BG_BASE + BG_SEAM) | (1U << 9));
+        else if (broken[i >> 3] & (u8)(1U << (i & 7U))) *m = 0;
+        else *m = (u16)((BG_BASE + BG_CRACK) | (2U << 9));
+        m += 32;
+    }
 }
 static void stream_map(void) {
     s16 lo, hi;
@@ -277,7 +302,7 @@ static void stream_map(void) {
 }
 static void break_tile(s16 tx, s16 ty) {
     u16 i;
-    i = (u16)((u16)tx * LV_H + (u16)ty);
+    i = (u16)(((u16)tx << 5) | (u16)ty);
     broken[i >> 3] = (u8)(broken[i >> 3] | (u8)(1U << (i & 7U)));
     if (tx >= col_lo && tx <= col_hi) MAP2[(u16)ty * 32 + ((u16)tx & 31U)] = 0;
 }
@@ -402,42 +427,44 @@ static void draw_enemy(ENEMY *e, u8 fr, u8 pal) {
 static void laser_clear(void) {
     u8 i;
     for (i = 0; i < nlused; i++) {
-        MAP1[(u16)(lused[i] / 20U) * 32 + (lused[i] % 20U)] = (u16)(UI_BASE + T_BLANK);
+        MAP1[lused[i]] = (u16)(UI_BASE + T_BLANK);
         lcell[lused[i]] = 0xFF;
     }
     nlused = 0;
 }
-static void lpix(s16 x, s16 y) {
-    u16 c, *t;
-    u8 a, k;
-    COST(250);
-    if (x < 0 || x > 159 || y < 0 || y >= PLAY_H) return;
-    c = (u16)(((u16)y >> 3) * 20U + ((u16)x >> 3));
-    a = lcell[c];
-    if (a == 0xFF) {
-        if (nlused >= LZ_POOL) return;
-        a = nlused;
-        lcell[c] = a; lused[a] = c; nlused++;
-        t = TRAM + (u16)(LZ_BASE + a) * 8U;
-        for (k = 0; k < 8; k++) t[k] = 0;
-        MAP1[(u16)(c / 20U) * 32 + (c % 20U)] = (u16)((LZ_BASE + a) | ((u16)P1_LASER << 9));
-    }
-    t = TRAM + (u16)(LZ_BASE + a) * 8U + ((u16)y & 7U);
-    *t = (u16)(*t | (u16)(1U << (14U - 2U * ((u16)x & 7U))));
-}
+static const u16 LMASK[8] = { 0x4000, 0x1000, 0x0400, 0x0100, 0x0040, 0x0010, 0x0004, 0x0001 };
+/* Bresenham, looking a tile up only when the line crosses into a new one */
 static void lline(s16 x0, s16 y0, s16 x1, s16 y1) {
     s16 dx, dy, sx, sy, err, e2, n;
+    u16 key, last, *t;
+    u8 a, k;
     dx = absv((s16)(x1 - x0)); dy = absv((s16)(y1 - y0));
     sx = sgn((s16)(x1 - x0)); sy = sgn((s16)(y1 - y0));
     err = (s16)(dx - dy);
-    n = 0;
-    while (n < 240) {
-        lpix(x0, y0);
+    last = 0xFFFFU; t = 0;
+    for (n = 0; n < 200; n++) {
+        COST(60);
+        if (x0 >= 0 && x0 < 160 && y0 >= 0 && y0 < PLAY_H) {
+            key = (u16)((((u16)y0 >> 3) << 5) | ((u16)x0 >> 3));
+            if (key != last) {
+                last = key;
+                a = lcell[key];
+                if (a == 0xFF) {
+                    if (nlused >= LZ_POOL) return;
+                    a = nlused;
+                    lcell[key] = a; lused[a] = key; nlused++;
+                    t = TRAM + ((u16)(LZ_BASE + a) << 3);
+                    for (k = 0; k < 8; k++) t[k] = 0;
+                    MAP1[key] = (u16)((LZ_BASE + a) | ((u16)P1_LASER << 9));
+                }
+                t = TRAM + ((u16)(LZ_BASE + a) << 3);
+            }
+            t[(u16)y0 & 7U] = (u16)(t[(u16)y0 & 7U] | LMASK[(u16)x0 & 7U]);
+        }
         if (x0 == x1 && y0 == y1) break;
         e2 = (s16)(err * 2);
         if (e2 > -dy) { err = (s16)(err - dy); x0 = (s16)(x0 + sx); }
         if (e2 < dx) { err = (s16)(err + dx); y0 = (s16)(y0 + sy); }
-        n++;
     }
 }
 static void draw_beams(void) {
@@ -578,7 +605,7 @@ static void laser_fire(void) {
         dx = (s16)(tx - ex); dy = (s16)(ty - ey);
         steps = absv(dx);
         if (absv(dy) > steps) steps = absv(dy);
-        steps = (s16)((u16)steps >> 2);
+        steps = (s16)((u16)steps >> 3);
         hit = 1;
         x = ex; y = ey;
         for (k = 1; k <= steps; k++) {
@@ -622,9 +649,11 @@ static u8 mech_is_jet(void) {
     if (form == F_DOWN && ft < 9) return 1;
     return 0;
 }
+static u8 unstick_t;
 static void move_mech(void) {
-    s16 n, st;
-    if (!box_free(mx, my, bx0, by0, bx1, by1)) {
+    s16 n, st, e;
+    unstick_t++;
+    if ((unstick_t & 15U) == 0 && !box_free(mx, my, bx0, by0, bx1, by1)) {
         /* already overlapping (shouldn't happen): move freely until clear */
         mx = (s16)(mx + sub_step(&mfx, mvx));
         my = (s16)(my + sub_step(&mfy, mvy));
@@ -633,14 +662,16 @@ static void move_mech(void) {
     n = sub_step(&mfx, mvx);
     while (n) {
         st = sgn(n);
-        if (box_free((s16)(mx + st), my, bx0, by0, bx1, by1)) mx = (s16)(mx + st);
+        if (st > 0) e = (s16)(mx + 1 + bx1); else e = (s16)(mx - 1 + bx0);
+        if (!col_hit(e, (s16)(my + by0), (s16)(my + by1))) mx = (s16)(mx + st);
         else { mfx = 0; break; }
         n = (s16)(n - st);
     }
     n = sub_step(&mfy, mvy);
     while (n) {
         st = sgn(n);
-        if (box_free(mx, (s16)(my + st), bx0, by0, bx1, by1)) my = (s16)(my + st);
+        if (st > 0) e = (s16)(my + 1 + by1); else e = (s16)(my - 1 + by0);
+        if (!row_hit(e, (s16)(mx + bx0), (s16)(mx + bx1))) my = (s16)(my + st);
         else { mvy = 0; mfy = 0; break; }
         n = (s16)(n - st);
     }
@@ -696,7 +727,7 @@ static void mech_tick(void) {
         if (mvy > 96) mvy = 96;
         set_box(0);
         move_mech();
-        on_ground = (u8)(!box_free(mx, (s16)(my + 1), bx0, by0, bx1, by1));
+        on_ground = row_hit((s16)(my + by1 + 1), (s16)(mx + bx0), (s16)(mx + bx1));
         if (on_ground && mvy > 0) mvy = 0;
         if (!on_ground) mframe = MF_JUMP;
         else if (dirx) { walk_t++; mframe = (u8)(MF_WALK0 + ((walk_t >> 3) & 3U)); }
@@ -937,8 +968,7 @@ static void enemy_tick(u8 i) {
         e->fr = big_frame(e);
         break;
     }
-    /* touching you hurts */
-    set_box(mech_is_jet());
+    /* touching you hurts (the box was set once this frame in play_tick) */
     if (e->x + r > mx + bx0 && e->x - r < mx + bx1 && e->y + r > my + by0 && e->y - r < my + by1) {
         if (e->type == EN_GUARDIAN || e->type == EN_BOSS) hurt(60); else hurt(30);
     }
@@ -947,7 +977,6 @@ static void enemy_tick(u8 i) {
 static void shots_tick(void) {
     u8 i;
     SHOT *s;
-    set_box(mech_is_jet());
     for (i = 0; i < S_MAX; i++) {
         s = &shot[i];
         if (!s->on) continue;
@@ -1089,7 +1118,8 @@ static void play_tick(void) {
     mech_tick();
     camera(0);
     stream_map();
-    wake_enemies();
+    if ((mode_tk & 3U) == 0) wake_enemies();
+    set_box(mech_is_jet());
     for (i = 0; i < E_MAX; i++) if (en[i].st) enemy_tick(i);
     shots_tick();
     fx_tick();
@@ -1107,7 +1137,7 @@ static void blank_world(void) {
     R_S2X = 0; R_S2Y = 0;
     hide_all();
     nlused = 0;
-    for (k = 0; k < 18 * 20; k++) lcell[k] = 0xFF;
+    for (k = 0; k < 18 * 32; k++) lcell[k] = 0xFF;
 }
 
 static void go_title(void) {
@@ -1264,7 +1294,7 @@ void main(void) {
         now = VBCounter;
         el = (u8)(now - vb);
         vb = now;
-        if (el > 3) el = 3;
+        if (el > 2) el = 2;
         sfx_flush();
         for (i = 0; i < el; i++) {
             pad = JOYPAD;
@@ -1273,7 +1303,13 @@ void main(void) {
             rand16();
             if (mode == G_PLAY && (press & J_OPTION)) {
                 paused = (u8)(paused ^ 1U);
-                if (paused) put_centre(8, "PAUSE", P1_TEXT); else clear_row(8);
+                if (paused) {
+                    char fb[8];
+                    put_centre(8, "PAUSE", P1_TEXT);
+                    fb[0] = 'F'; fb[1] = 'P'; fb[2] = 'S'; fb[3] = ' ';
+                    fb[4] = (char)('0' + fps / 10U); fb[5] = (char)('0' + fps % 10U); fb[6] = 0;
+                    put_centre(10, fb, P1_DIM);
+                } else { clear_row(8); clear_row(10); }
             }
             if (paused) continue;
             mode_tk++;
@@ -1299,5 +1335,9 @@ void main(void) {
             hud(0);
         }
         frames_drawn++;
+        /* frames drawn in the last second, for the pause screen */
+        fps_n++;
+        fps_vb = (u8)(fps_vb + el);
+        if (fps_vb >= 60) { fps = fps_n; fps_n = 0; fps_vb = 0; }
     }
 }
