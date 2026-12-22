@@ -136,13 +136,15 @@ def main():
         s = mt.slots(idx); mframes.append((name, s, idx)); pool = max(pool, sum(1 for v in s if v != 0xFFFF))
     stand = mframes[0][2]; jet = [f for f in mframes if f[0] == 'JET'][0][2]
     rb = bbox(stand, HIP_X, HIP_Y); jb = bbox(jet, HIP_X, HIP_Y)
+    rh = max(-rb[0], rb[2]) - 2; jh = max(-jb[0], jb[2]) - 1
     Hh += ['#define M_COLS 5', '#define M_SLOTS 25', '#define M_HIPX %d' % HIP_X, '#define M_HIPY %d' % HIP_Y,
            '#define MECH_POOL %d' % pool, '#define N_MECH_TILES %d' % len(mt.tiles)]
     for i, (name, s, _) in enumerate(mframes): Hh.append('#define MF_%s %d' % (name, i))
     Hh.append('#define N_MF %d' % len(mframes))
     Hh += ['/* boxes round the hip: robot standing, jet level (x0, y0, x1, y1) */',
-           '#define RB_X0 (%d)' % (rb[0] + 2), '#define RB_Y0 (%d)' % rb[1], '#define RB_X1 (%d)' % (rb[2] - 2), '#define RB_Y1 (%d)' % rb[3],
-           '#define JB_X0 (%d)' % jb[0], '#define JB_Y0 (%d)' % jb[1], '#define JB_X1 (%d)' % jb[2], '#define JB_Y1 (%d)' % jb[3],
+           '/* symmetric in x, so turning round never pushes the box into a wall */',
+           '#define RB_X0 (%d)' % -rh, '#define RB_Y0 (%d)' % rb[1], '#define RB_X1 (%d)' % rh, '#define RB_Y1 (%d)' % rb[3],
+           '#define JB_X0 (%d)' % -jh, '#define JB_Y0 (%d)' % jb[1], '#define JB_X1 (%d)' % jh, '#define JB_Y1 (%d)' % jb[3],
            '/* where the laser leaves: the chest lens (robot), the nose (jet) */',
            '#define EMIT_RX 4', '#define EMIT_RY (-8)', '#define EMIT_JX %d' % (jb[2] - 1), '#define EMIT_JY (-6)',
            'typedef struct { u16 slot[25]; } MFRAME;', 'extern const u16 mech_tiles[][8];', 'extern const MFRAME mech_frames[];', '']

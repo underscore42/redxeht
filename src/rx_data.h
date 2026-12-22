@@ -8,7 +8,7 @@
 #define M_HIPX 17
 #define M_HIPY 22
 #define MECH_POOL 14
-#define N_MECH_TILES 149
+#define N_MECH_TILES 157
 #define MF_STAND 0
 #define MF_WALK0 1
 #define MF_WALK1 2
@@ -29,18 +29,19 @@
 #define MF_JUMP 17
 #define N_MF 18
 /* boxes round the hip: robot standing, jet level (x0, y0, x1, y1) */
-#define RB_X0 (-6)
+/* symmetric in x, so turning round never pushes the box into a wall */
+#define RB_X0 (-7)
 #define RB_Y0 (-16)
 #define RB_X1 (7)
 #define RB_Y1 (14)
-#define JB_X0 (-11)
+#define JB_X0 (-15)
 #define JB_Y0 (-12)
-#define JB_X1 (9)
+#define JB_X1 (15)
 #define JB_Y1 (-1)
 /* where the laser leaves: the chest lens (robot), the nose (jet) */
 #define EMIT_RX 4
 #define EMIT_RY (-8)
-#define EMIT_JX 8
+#define EMIT_JX 15
 #define EMIT_JY (-6)
 typedef struct { u16 slot[25]; } MFRAME;
 extern const u16 mech_tiles[][8];

@@ -28,7 +28,7 @@ int dbg_auto_pad(int vb) {
     }
     if (env_i("GOD", 0)) energy = ENERGY_MAX;
     if (env_i("IDLE", 0)) return 0;
-    if (env_i("ROUTE", 0) && !(boss_on && en[boss_i].st)) {
+    if (env_i("ROUTE", 0) && !(boss_on && en[boss_i].st && mx > en[boss_i].x - 100)) {
         static int ri = 0, rcave = -1, best = 0, since = 0;
         const short (*r)[4] = routes[cave];
         int n = route_n[cave], k, keys = J_A, wx, wy, wm, dx, dy;
@@ -74,10 +74,10 @@ int dbg_auto_pad(int vb) {
     }
     if (mx <= lastx) stuck++; else stuck = 0;
     lastx = mx;
-    if (boss_on && en[boss_i].st) {
+    if (boss_on && en[boss_i].st && (!env_i("ROUTE", 0) || mx > en[boss_i].x - 100)) {
         /* face the big one and shoot it, dodging up and down */
         int toward = (en[boss_i].x < mx) ? J_LEFT : J_RIGHT;
-        if (form == F_JET) return J_A | ((vb / 40) & 1 ? J_UP : J_DOWN) | ((absv((s16)(en[boss_i].x - mx)) > 70) ? toward : 0);
+        if (form == F_JET) return ((vb & 7) == 0) ? J_B : 0;            /* fight it as the robot: it aims anywhere in front */
         if ((vb % 90) == 0) return toward;
         if (on_ground && (vb % 50) == 10) return J_UP | J_A;
         return J_A | ((absv((s16)(en[boss_i].x - mx)) > 70 || face != ((toward == J_LEFT) ? -1 : 1)) ? toward : 0);

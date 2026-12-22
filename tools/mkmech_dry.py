@@ -78,7 +78,7 @@ def mech(p):
     parts.append(wedge(chest + up * 1.0, (15.0, 8.0, 9.0), rz(deg(ba)), 'hull', 'chest', taper=0.5))
     parts.append(box(chest + fw * 4.2 + up * 2.0, (1.2, 3.0, 4.0), R, 'accent', 'emitter'))   # the laser lens
     # backpack and wings: hinged at the back of the shoulders, folded flat, spread for the jet
-    back = chest - fw * 4.6 + up * (3.0 - 6.0 * g('tuck', 0.0))
+    back = chest - fw * 4.6 + up * (3.0 - 12.0 * g('tuck', 0.0))      # the fin slides to the tail for the jet
     parts.append(box(back, (3.0, 9.0, 7.0), R, 'hull', 'pack'))
     sp = g('wings', 0.0)
     for side in (-1, 1):
@@ -90,6 +90,11 @@ def mech(p):
         parts.append(box(wc + (Rw @ np.array([-2.2, -4.5, 0.0])), (1.4, 2.5, 1.2), Rw, 'accent', 'wtip%d' % side))
     # head: a low helmet with a visor slit, tucks down into the chest for the jet
     tuck = g('tuck', 0.0)
+    if tuck > 0.3:
+        # the jet's nose cone grows out of the chest, so it plainly points forward
+        k = (tuck - 0.3) / 0.7
+        parts.append(wedge(chest + up * (9.0 + 4.0 * k), (2.0 + 9.0 * k, 5.0, 6.0), rz(deg(ba)), 'hull', 'nose', taper=0.15))
+        parts.append(box(chest + up * (8.0 + 2.0 * k) - fw * 2.6, (3.0 * k + 0.5, 1.2, 3.0), R, 'accent', 'canopy'))
     head = chest + up * (8.2 - 6.0 * tuck) + fw * (0.8 + 2.0 * tuck)
     if tuck < 0.95:
         parts.append(box(head, (5.6 - 2.0 * tuck, 4.4 - 2.0 * tuck, 5.0), R, 'hull', 'head'))

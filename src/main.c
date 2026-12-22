@@ -359,7 +359,7 @@ static void draw_enemy(ENEMY *e, u8 fr, u8 pal) {
     s16 sx, sy, x0, y0;
     u8 c, r, k, used, flip;
     f = &eframes[fr];
-    n = (u16)(f->w * f->h);
+    n = (u16)((u16)f->w * (u16)f->h);
     if (f->big) {
         if (fr != bshown_fr) {
             bbuf = (u8)(bbuf ^ 1U);
@@ -624,6 +624,12 @@ static u8 mech_is_jet(void) {
 }
 static void move_mech(void) {
     s16 n, st;
+    if (!box_free(mx, my, bx0, by0, bx1, by1)) {
+        /* already overlapping (shouldn't happen): move freely until clear */
+        mx = (s16)(mx + sub_step(&mfx, mvx));
+        my = (s16)(my + sub_step(&mfy, mvy));
+        return;
+    }
     n = sub_step(&mfx, mvx);
     while (n) {
         st = sgn(n);
@@ -768,8 +774,10 @@ static void wake_enemies(void) {
     n = lv_nspawn[cave];
     for (i = 0; i < n; i++) {
         if (sp_state[i]) continue;
-        px = (s16)(s[i].x * 8 + 8); py = (s16)(s[i].y * 8 + 8);
-        if (s[i].type == EN_GUARDIAN || s[i].type == EN_BOSS) { px = (s16)(s[i].x * 8); py = (s16)(s[i].y * 8 + 4); }
+        /* widen to 16 bits BEFORE multiplying: cc900 does u8 * int in 8 bits, so x * 8
+           wrapped at 256 and put every enemy in the first screen */
+        px = (s16)((u16)s[i].x * 8U + 8U); py = (s16)((u16)s[i].y * 8U + 8U);
+        if (s[i].type == EN_GUARDIAN || s[i].type == EN_BOSS) { px = (s16)((u16)s[i].x * 8U); py = (s16)((u16)s[i].y * 8U + 4U); }
         if (px < camx - 16 || px > camx + 176) continue;
         e = new_enemy(s[i].type, px, py, i);
         if (!e) return;
@@ -778,7 +786,7 @@ static void wake_enemies(void) {
             boss_on = 1; boss_phase = 0; boss_hp = 32; boss_hpmax = 32; boss_i = (u8)(e - en);
             sfx(SFX_ALARM);
         } else if (e->type == EN_GUARDIAN) {
-            boss_on = 1; boss_hpmax = (u16)(24 + cave * 4U); boss_hp = boss_hpmax; e->hp = (u8)boss_hpmax; boss_i = (u8)(e - en);
+            boss_on = 1; boss_hpmax = (u16)(24U + (u16)cave * 4U); boss_hp = boss_hpmax; e->hp = (u8)boss_hpmax; boss_i = (u8)(e - en);
             sfx(SFX_ALARM);
         }
     }
@@ -888,7 +896,7 @@ static void enemy_tick(u8 i) {
         break;
     case EN_SPAWNER:
         if (e->t >= 240) e->fr = EF_SPAWNER + 2; else if (e->t >= 208) e->fr = EF_SPAWNER + 1; else e->fr = EF_SPAWNER;
-        if (e->t == 255 && d < 170 && n_active() < E_MAX - 6) {
+        if (e->t == 255 && d < 170 && n_active() < 9) {          /* keep enough sprites for everyone */
             if (solid((s16)(e->x - 14), e->y)) new_enemy(EN_DRONE, (s16)(e->x + 16), e->y, 0xFF);
             else new_enemy(EN_DRONE, (s16)(e->x - 16), e->y, 0xFF);
         }
@@ -1023,8 +1031,9 @@ static void start_cave(u8 c) {
     hud(1);
 }
 
+static u8 rot;
 static void draw_world(void) {
-    u8 i, f, pal;
+    u8 i, k, f, pal;
     ENEMY *e;
     spn = 0;
     for (i = 0; i < S_MAX; i++)
@@ -1057,7 +1066,13 @@ static void draw_world(void) {
         if (e->flash) pal = SP_FLASH;
         draw_enemy(e, e->fr, pal);
     }
-    for (i = 0; i < E_MAX; i++) {
+    /* small ones last, starting somewhere new each frame: if sprites run out,
+       they flicker instead of the same one vanishing */
+    rot++;
+    if (rot >= E_MAX) rot = 0;
+    for (k = 0; k < E_MAX; k++) {
+        i = (u8)(k + rot);
+        if (i >= E_MAX) i = (u8)(i - E_MAX);
         e = &en[i];
         if (!e->st || e->type == EN_GUARDIAN || e->type == EN_BOSS) continue;
         pal = SP_ENEMY;
